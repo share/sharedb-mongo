@@ -2,6 +2,7 @@ var mongodb = require('./mongodb');
 var DB = require('sharedb').DB;
 var OpLinkValidator = require('./op-link-validator');
 var MiddlewareHandler = require('./src/middleware/middlewareHandler');
+var RequestDeduplicator = require('./src/request-deduplicator');
 
 module.exports = ShareDbMongo;
 
@@ -74,6 +75,7 @@ function ShareDbMongo(mongo, options) {
   }
 
   this._middleware = new MiddlewareHandler();
+  this._getOpsRequests = new RequestDeduplicator();
 };
 
 ShareDbMongo.prototype = Object.create(DB.prototype);
@@ -476,7 +478,18 @@ ShareDbMongo.prototype.getOps = function(collectionName, id, from, to, options, 
       if (self.getOpsWithoutStrictLinking) fetchOpsTo = opLink._v;
     }
 
-    self._getOps(collectionName, id, from, fetchOpsTo, options, function(err, ops) {
+    var fetchOptions = {metadata: !!options.metadata};
+    var requestKey = [
+      collectionName,
+      id,
+      from == null ? null : from,
+      fetchOptions.metadata,
+      opLink ? opLink._v : null,
+      opLink ? String(opLink._o) : null
+    ];
+    self._getOpsRequests.run(requestKey, function(done) {
+      self._getOps(collectionName, id, from, fetchOpsTo, fetchOptions, done);
+    }, function(err, ops) {
       if (err) return callback(err);
       var filtered = filterOps(ops, opLink, to);
       var err = null;
